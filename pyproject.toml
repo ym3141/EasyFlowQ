@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "EasyFlowQ"
-version = "1.7.9rc3"
+version = "1.7.9rc4"
 authors = [
   { name="Yitong Ma", email="yitongma7@gmail.com" },
 ]
@@ -18,7 +18,8 @@ dependencies = [
   "sympy>=1.7",
   "seaborn",
   "xlsxwriter",
-  "openpyxl"
+  "openpyxl",
+  "six",
 ]
 
 description = "User-friendly flow cytometry analyzer with (GUI)"
