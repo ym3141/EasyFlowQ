@@ -636,16 +636,20 @@ class efNavigationToolbar(NavigationToolbar):
     def __init__(self, canvas, parent=None):
         super().__init__(canvas, parent)
 
+        # Added and link the copy toolbar button
         copyIcon = QtGui.QIcon.fromTheme(QtGui.QIcon.ThemeIcon.EditCopy)
         self.copyAction = QtGui.QAction(copyIcon, 'Copy plot', self)
         self.copyAction.setShortcut('Ctrl+C')
         self.copyAction.setStatusTip('Copy the current plot to clipboard')
 
         self.copyAction.triggered.connect(self.handle_CopyPlot)
-        
-        # Insert the copy action
         self.addAction(self.copyAction)
 
+        # Added and link the FigureForge button
+        forgeEvokeIcon = QtGui.QIcon.fromTheme(QtGui.QIcon.ThemeIcon.WindowNew)
+        self.forgeAction = QtGui.QAction(forgeEvokeIcon, 'Edit in FigureForge', self)
+        self.addAction(self.forgeAction)
+        
     def handle_CopyPlot(self):
         buf = io.BytesIO()
         self.canvas.figure.savefig(buf, format='png', dpi=self.canvas.figure.dpi)
