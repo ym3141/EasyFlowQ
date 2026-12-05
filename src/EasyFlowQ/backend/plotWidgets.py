@@ -1,6 +1,7 @@
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 from matplotlib.ticker import PercentFormatter
+from matplotlib.lines import Line2D
 from matplotlib.figure import Figure
 import matplotlib.transforms as transforms
 
@@ -165,7 +166,7 @@ class plotCanvas(FigureCanvasQTAgg):
 
                 
         # Plot dots, histogram or density plot
-        if plotType == 'Dot plot' or plotType == 'Density plot':
+        if plotType in ('Dot plot', 'Density plot', 'Contour'):
             # plot dots and density plot
             self.cachedPlotStats.chnls = chnls
             dotAlpha = dotOpacity / 100
@@ -189,9 +190,11 @@ class plotCanvas(FigureCanvasQTAgg):
                     for gatedSmpl, smplItem in zip(gatedSmpls, smplItems):
                         plot_dots(gatedSmpl, smplItem)
             
-            elif plotType == 'Density plot':
-
-                sampledSmpl, smplMask, cmap = self.density_by_kde(gatedSmpls, xChnl, yChnl, axScales, perfModeN)
+            elif plotType in ('Density plot', 'Contour'):
+                # both density and contour need KDE density estimation.
+                contourGridSize = 128 if plotType == 'Contour' else None
+                sampledSmpl, smplMask, densityValues, contourData = self.density_by_kde(
+                    gatedSmpls, xChnl, yChnl, axScales, perfModeN, contourGridSize=contourGridSize)
 
                 # determine the proper label for the legend
                 if len(gatedSmpls) > 1:
@@ -200,9 +203,19 @@ class plotCanvas(FigureCanvasQTAgg):
                     plotLabel = smplItems[0].displayName
 
                 # plotting
-                scatter2d(sampledSmpl[smplMask, :], self.ax, channels=[xChnl, yChnl], 
-                          c=cmap, xscale=axScales[0], yscale=axScales[1],
-                          cmap = 'plasma', label=plotLabel, s=dotSizeDict[dotSize], alpha=dotAlpha, linewidths=0)
+                if plotType == 'Density plot':
+                    scatter2d(sampledSmpl[smplMask, :], self.ax, channels=[xChnl, yChnl],
+                            c=densityValues, xscale=axScales[0], yscale=axScales[1],
+                            cmap = 'plasma', label=plotLabel, s=dotSizeDict[dotSize], alpha=dotAlpha, linewidths=0)
+
+                if plotType == 'Contour':
+                    xGrid, yGrid, densityGrid = contourData
+                    if len(gatedSmpls) > 1:
+                        contourColors = ['grey']
+                    else:
+                        contourColors = [smplItems[0].plotColor.getRgbF()]
+                    self.ax.contour(xGrid, yGrid, densityGrid, colors=contourColors, levels=30)
+                    self.ax.plot([], [], color=contourColors[0], label=plotLabel) # This for adding the label in legend
 
             if isinstance(quad_split, quadrant):
             # Draw quadrant if selected
@@ -511,7 +524,26 @@ class plotCanvas(FigureCanvasQTAgg):
             compedSmpls.append(compedSmpl)
         return compedSmpls
 
-    def density_by_kde(self, gatedSmpls, xChnl, yChnl, axScales, perfModeN, kde_size=1024):
+    def transformSmpl(self, smpl, xChnl, yChnl, axScales, referenceSmpl=None) -> np.ndarray:
+        if referenceSmpl is None:
+            referenceSmpl = smpl
+
+        transformedSmpl = []
+        for chnl, scale in zip([xChnl, yChnl], axScales):
+            if scale == 'logicle':
+                logicleT = _LogicleTransform(
+                    data=referenceSmpl[:, chnl], channel=chnl).inverted()
+                transformedSmpl.append(logicleT.transform_non_affine(smpl[:, chnl]))
+            elif scale == 'log':
+                transformedSmpl.append(np.log10(smpl[:, chnl]))
+            elif scale == 'linear':
+                transformedSmpl.append(smpl[:, chnl])
+
+        return np.array(transformedSmpl).T
+
+
+    def density_by_kde(self, gatedSmpls, xChnl, yChnl, axScales, perfModeN, 
+                       kde_size=1024, contourGridSize=None):
 
         # Combine all the gated samples for density estimation. 
         if len(gatedSmpls) > 1:
@@ -536,24 +568,10 @@ class plotCanvas(FigureCanvasQTAgg):
             kdeSmplIdx = sampleRNG2.choice(len(sampledSmpl), size=min(kde_size, perfModeN), replace=False, axis=0, shuffle=False)
             kdeSmpl = sampledSmpl[kdeSmplIdx, :]
 
-        # Transform the data if needed
-        transformed_kdeSmpl = []
-        transformed_sampledSmpl = []
-
-        for chnl, scale in zip([xChnl, yChnl], axScales):
-            if scale == 'logicle':
-                logicleT = _LogicleTransform(data=kdeSmpl[:, chnl], channel=chnl).inverted()
-                transformed_kdeSmpl.append(logicleT.transform_non_affine(kdeSmpl[:, chnl]))
-                transformed_sampledSmpl.append(logicleT.transform_non_affine(sampledSmpl[:, chnl]))
-            elif scale == 'log':
-                transformed_kdeSmpl.append(np.log10(kdeSmpl[:, chnl]))
-                transformed_sampledSmpl.append(np.log10(sampledSmpl[:, chnl]))
-            elif scale == 'linear':
-                transformed_kdeSmpl.append(kdeSmpl[:, chnl])
-                transformed_sampledSmpl.append(sampledSmpl[:, chnl])
-
-        transformed_kdeSmpl = np.vstack(transformed_kdeSmpl).T
-        transformed_sampledSmpl = np.vstack(transformed_sampledSmpl).T
+        # Transform both datasets into the same coordinate system.
+        transformed_kdeSmpl = self.transformSmpl(kdeSmpl, xChnl, yChnl, axScales)
+        transformed_sampledSmpl = self.transformSmpl(sampledSmpl, xChnl, yChnl, axScales,
+            referenceSmpl=kdeSmpl)
 
         # Remove NaN and INFs in rows
         transformed_kdeSmpl = transformed_kdeSmpl[np.all(np.isfinite(transformed_kdeSmpl), axis=1), :]
@@ -567,9 +585,42 @@ class plotCanvas(FigureCanvasQTAgg):
         # Construct the kdea
         G_kde = gaussian_kde(transformed_kdeSmpl.T)
         G_kde.set_bandwidth(G_kde.factor / (kde_size**(-1./6)) * (len(transformed_sampledSmpl)**(-1./6)))
-        cmap = G_kde(transformed_sampledSmpl[smplMask, :].T)
+        densityValues = G_kde(transformed_sampledSmpl[smplMask, :].T)
 
-        return sampledSmpl, smplMask, cmap
+        contourData = None
+        if contourGridSize is not None:
+            maskedSmpl = sampledSmpl[smplMask, :]
+
+            # ensure the grid is roughly approperate to the axScale
+            xySpace = []
+            for chnl, scale in zip([xChnl, yChnl], axScales):
+                if scale == 'linear':
+                    space = np.linspace(np.min(maskedSmpl[:, chnl]), np.max(maskedSmpl[:, chnl]), contourGridSize)
+                    xySpace.append(space)
+                elif scale == 'log':
+                    space = np.geomspace(np.min(maskedSmpl[:, chnl]), np.max(maskedSmpl[:, chnl]), contourGridSize)
+                    xySpace.append(space)
+                elif scale == 'logicle':
+                    minMax_for_space = [np.min(maskedSmpl[:, chnl]), np.max(maskedSmpl[:, chnl])]
+                    if minMax_for_space[0] > 0:
+                        space = np.geomspace(*minMax_for_space, contourGridSize)
+                    elif minMax_for_space[0] < 0 and (- minMax_for_space[0] < minMax_for_space[1]):
+                        space1 = np.linspace(minMax_for_space[0], -minMax_for_space[0], 64)
+                        space2 = np.geomspace(-minMax_for_space[0], minMax_for_space[1], contourGridSize - 64)
+                        space = np.hstack([space1, space2[1:]])
+                    else: 
+                        space = np.linspace(*minMax_for_space, contourGridSize)
+                    xySpace.append(space)
+            
+            xGrid, yGrid = np.meshgrid(*xySpace)
+
+            gridPoints = np.column_stack((xGrid.ravel(), yGrid.ravel()))
+            transformedGrid = self.transformSmpl(gridPoints, 0, 1, axScales, referenceSmpl=kdeSmpl)
+            normalizedGrid = (transformedGrid - minMax[0]) / (minMax[1] - minMax[0])
+            densityGrid = G_kde(normalizedGrid.T).reshape(xGrid.shape)
+            contourData = xGrid, yGrid, densityGrid
+
+        return sampledSmpl, smplMask, densityValues, contourData
 
 
     # Update axis limites with lims. If 'auto', set auto axis. If None, then do nothing for that axis

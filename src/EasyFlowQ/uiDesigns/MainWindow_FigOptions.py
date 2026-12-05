@@ -90,7 +90,9 @@ class mainUI_figOps(QtWidgets.QWidget):
         plotOptionBG.addButton(self.histRadio, 1)
         plotOptionBG.addButton(self.densityRadio, 2)
         plotOptionBG.addButton(self.aggrehistRadio, 3)
-        plotOptionBG.addButton(self.stackhistRadio, 4)
+        plotOptionBG.addButton(self.contourRadio, 4)
+        plotOptionBG.addButton(self.stackhistRadio, 5)
+
         # Make sure y auto is always unchecked when switch figure type
         plotOptionBG.buttonToggled.connect(lambda: self.ylimAutoCheck.setChecked(2))
 
