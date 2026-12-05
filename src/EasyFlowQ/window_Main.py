@@ -248,7 +248,7 @@ class mainUi(QtWidgets.QMainWindow):
         self.set_saveFlag(True)
         self.statusbar.showMessage('Randering plot...')
         QtCore.QCoreApplication.processEvents()
-        selectedSmpls = self.smplTreeWidget.selectedItems()
+        selectedSmpls = self.smplSect.curSelectedSmpls
 
         if len(self.gateListWidget.selectedItems()) > 0:
             selectedGateItem = self.gateListWidget.selectedItems()[0]

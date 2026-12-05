@@ -19,7 +19,8 @@ dependencies = [
   "seaborn",
   "xlsxwriter",
   "openpyxl",
-  "FigureForge @ git+https://github.com/ym3141/FigureForge.git@master"
+  "FigureForge @ git+https://github.com/ym3141/FigureForge.git@master",
+  "six>=1.12",
 ]
 
 description = "User-friendly flow cytometry analyzer with (GUI)"

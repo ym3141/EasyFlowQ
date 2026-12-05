@@ -11,7 +11,7 @@ from os import environ, path, getcwd
 
 from PySide6 import QtWidgets, QtCore, QtGui, QtUiTools
 
-from ..backend.qtModels import smplItem, subpopItem
+from ..backend.qtModels import smplItem, subpopItem, smplGroupItem
 from . import UiLoader
 
 __location__ = path.realpath(path.join(getcwd(), path.dirname(__file__)))
@@ -34,17 +34,22 @@ class mainUi_SmplSect(QtWidgets.QWidget):
         self.colorPB.setIcon(QtGui.QIcon(path.join(__location__, 'resource/PelatteIcon2.png')))
         self.colorGroupPB.setIcon(QtGui.QIcon(path.join(__location__, 'resource/PelatteIcon2.png')))
 
-        # add actions to context manu and link functions
-        self.smplTreeWidget.addActions([self.actionAdd_subpops_Current_gating])
-        self.smplTreeWidget.addActions([self.actionDelete_sample])
-        self.smplTreeWidget.addActions([self.actionAdd_selected_samples_as_a_group])
+        # Add actions to context menus and link functions.
+        self.smplTreeWidget.addActions([self.actionAdd_subpops_Current_gating,
+                                        self.actionAdd_selected_samples_as_a_group,
+                                        self.actionDelete_sample])
+        self.actionDelete_group = QtGui.QAction('Delete group', self.groupListWidget)
+        self.groupListWidget.addAction(self.actionDelete_group)
         self.actionDelete_sample.triggered.connect(self.handle_DeleteSmpls)
+        self.actionDelete_group.triggered.connect(self.handle_DeleteSmplGroups)
         self.actionAdd_subpops_Current_gating.triggered.connect(self.handle_AddSubpops)
         self.actionAdd_selected_samples_as_a_group.triggered.connect(self.handle_AddSmplGroup)
 
-
+        # Things should refresh the plot
+        self.tabWidget.currentChanged.connect(self.to_handle_One)
         self.smplTreeWidget.itemChanged.connect(self.to_handle_One)
         self.smplTreeWidget.itemSelectionChanged.connect(self.to_handle_One)
+        self.groupListWidget.itemSelectionChanged.connect(self.to_handle_One)
 
         # Connect signals for UI elements
         # Note: The load data PB is handled in window_Main.py
@@ -54,9 +59,21 @@ class mainUi_SmplSect(QtWidgets.QWidget):
         self.collapseAllPB.clicked.connect(lambda : self.handle_ExpandCollapseSmplTree(expand=False))
         self.selectRootsPB.clicked.connect(self.handle_SelectAllRoots)
         self.searchSmplEdit.returnPressed.connect(self.handle_SearchSmplTree)
+        self.selectAllGroupPB.clicked.connect(self.handle_SelectAllGroup)
 
         # Set up drag and drop
         self.setAcceptDrops(True)
+
+        # Force to load into the sample tab
+        self.tabWidget.setCurrentIndex(0)
+
+    @property
+    def curSelectedSmpls(self):
+        if self.tabWidget.currentIndex() == 0:
+            return self.smplTreeWidget.selectedItems()
+        elif self.tabWidget.currentIndex() == 1:
+            return self.groupListWidget.selectedItems()
+        return []
 
     def handle_ChangeSmplColor(self):
         colorDiag = QtWidgets.QColorDialog()
@@ -69,8 +86,12 @@ class mainUi_SmplSect(QtWidgets.QWidget):
         self.holdFigure.emit(True)
 
         if color.isValid():
-            for item in self.smplTreeWidget.selectedItems():
-                item.plotColor = color
+            if self.sender() == self.colorPB:
+                for item in self.smplTreeWidget.selectedItems():
+                    item.plotColor = color
+            if self.sender() == self.colorGroupPB:
+                for item in self.groupListWidget.selectedItems():
+                    item.plotColor = color
         
         self.holdFigure.emit(False)
         self.to_handle_One.emit()
@@ -131,6 +152,29 @@ class mainUi_SmplSect(QtWidgets.QWidget):
             self.holdFigure.emit(False)
             self.to_handle_One.emit()
 
+    def handle_DeleteSmplGroups(self):
+        selectedGroups = self.groupListWidget.selectedItems()
+        if len(selectedGroups) == 0:
+            QtWidgets.QMessageBox.warning(
+                self, 'No group selected', 'Please select group(s) to delete')
+            return
+
+        groupNames = [group.displayName for group in selectedGroups]
+        groupNamesStr = '\n' + '\n'.join(groupNames)
+        input = QtWidgets.QMessageBox.question(
+            self, 'Delete sample groups?',
+            'Are you sure you want to delete the following groups?' + groupNamesStr,
+        )
+
+        if input == QtWidgets.QMessageBox.Yes:
+            self.holdFigure.emit(True)
+            for group in selectedGroups:
+                groupIdx = self.groupListWidget.row(group)
+                deletedGroup = self.groupListWidget.takeItem(groupIdx)
+                del deletedGroup
+            self.holdFigure.emit(False)
+            self.to_handle_One.emit()
+
     def handle_AddSubpops(self):
         selectedSmpls = self.smplTreeWidget.selectedItems()
         curGateItems = self.curGateItems_func()
@@ -159,10 +203,26 @@ class mainUi_SmplSect(QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, 'No sample is selected')
             return
 
+        groupName, accepted = QtWidgets.QInputDialog.getText(
+            self, 'Name for sample group', 'Group name:')
+        if not accepted:
+            return
+
+        fcsData_list = []
         for smplItem in selectedSmplItems:
-            pass
-        
+            fcsData_list.append(smplItem.fcsSmpl)
+        newSmplGroupItem = smplGroupItem(fcsData_list, displayName=groupName,
+                                         plotColor=selectedSmplItems[0].plotColor)
+        self.groupListWidget.addItem(newSmplGroupItem)
+
+        # set tab to the group tab.
         self.tabWidget.setCurrentIndex(1)
+
+    def handle_SelectAllGroup(self):
+        self.holdFigure.emit(True)
+        self.groupListWidget.selectAll()
+        self.holdFigure.emit(False)
+        self.to_handle_One.emit()
 
 
     def dragEnterEvent(self, event):
