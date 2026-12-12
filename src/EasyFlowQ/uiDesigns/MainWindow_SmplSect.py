@@ -208,12 +208,11 @@ class mainUi_SmplSect(QtWidgets.QWidget):
         if not accepted:
             return
 
-        fcsData_list = []
-        for smplItem in selectedSmplItems:
-            fcsData_list.append(smplItem.fcsSmpl)
-        newSmplGroupItem = smplGroupItem(fcsData_list, displayName=groupName,
+        newSmplGroupItem = smplGroupItem(selectedSmplItems, displayName=groupName,
                                          plotColor=selectedSmplItems[0].plotColor)
         self.groupListWidget.addItem(newSmplGroupItem)
+        # select the new item
+        self.groupListWidget.setCurrentItem(newSmplGroupItem, QtCore.QItemSelectionModel.ClearAndSelect)
 
         # set tab to the group tab.
         self.tabWidget.setCurrentIndex(1)
