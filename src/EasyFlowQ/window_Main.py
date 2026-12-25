@@ -155,6 +155,7 @@ class mainUi(QtWidgets.QMainWindow):
         self.actionSave.triggered.connect(self.handle_Save)
         self.actionOpen_Session.triggered.connect(self.handle_OpenSession)
         self.actionSave_as.triggered.connect(self.handle_SaveAs)
+        self.actionImport_Analysis_from_Session_File.triggered.connect(self.handle_ImportAnaFromSession)
         self.actionShow_in_folder.triggered.connect(self.handle_ShowInFolder)
 
         self.actionLoad_Data_Files.triggered.connect(self.handle_LoadData)
@@ -449,6 +450,23 @@ class mainUi(QtWidgets.QMainWindow):
 
         self.set_saveFlag(False)
         pass
+
+    def handle_ImportAnaFromSession(self):
+        openFileDir, _ = QtWidgets.QFileDialog.getOpenFileName(self, 'Import analysis from session', 
+                                                                self.get_dir4Save(), filter='*.eflq')
+        if not openFileDir:
+            return
+        
+        if not openFileDir.endswith('.eflq'):
+            QtWidgets.QMessageBox.critical(self, 'Open session error!', 
+                                           'EasyFlowQ can only open files ends with .eflq at this moment.')
+
+        self.importAnaDialog = importAnaDialog(openFileDir)
+        if self.importAnaDialog.exec() != QtWidgets.QDialog.Accepted:
+            return
+
+        errorMsg = sessionSave.loadAnaFromSession(self, openFileDir, self.importAnaDialog.optionDict)
+
 
     def handle_ShowInFolder(self):
         if not (self.sessionSavePath is None):
@@ -1136,6 +1154,47 @@ class mainUi(QtWidgets.QMainWindow):
             return self.settingDict['default dir']
         else:
             return path.abspath(getSysDefaultDir())
+
+class importAnaDialog(QtWidgets.QDialog):
+    def __init__(self, filePath: str):
+    # init and setup UI
+        super().__init__()
+        UiLoader().loadUi('ImportAnaDialog.ui', self)
+        headingText = filePath if len(filePath) < 53 else '...' + filePath[-50:]
+        self.filePathLabel.setText(headingText)
+
+        self.checkAllSmplPB.clicked.connect(self.handle_CheckAllBoxes)
+        self.checkAllGatePB.clicked.connect(self.handle_CheckAllBoxes)
+
+        self.optionDict = dict()
+
+    def handle_CheckAllBoxes(self):
+        button = self.sender()
+        if not isinstance(button, QtWidgets.QPushButton):
+            return
+
+        groupBox = button.parentWidget()
+        while groupBox is not None and not isinstance(groupBox, QtWidgets.QGroupBox):
+            groupBox = groupBox.parentWidget()
+
+        if groupBox is None:
+            return
+
+        for checkBox in groupBox.findChildren(QtWidgets.QCheckBox):
+            checkBox.setChecked(True)
+
+    def accept(self):
+        self.optionDict = {
+            'rename': self.renameCheckBox.isChecked(),
+            'color': self.colorCheckBox.isChecked(),
+            'group': self.groupCheckBox.isChecked(),
+            'subpop': self.subpopCheckBox.isChecked(),
+            'gate': self.gateCheckBox.isChecked(),
+            'quad': self.quadCheckBox.isChecked(),
+            'comp': self.compCheckbox.isChecked(),
+        }
+        super().accept()
+
 
 if __name__ == '__main__':
 

@@ -419,6 +419,294 @@ class sessionSave():
         else:
             return True
 
+    @classmethod
+    def loadAnaFromSession(cls, mainUiWindow, saveFileDir, importOptions={}):
+        return # The rest is just a place holder.
+        loadingBarDiag = QProgressDialog('Initializing...', None, 0, 7, mainUiWindow)
+        loadingBarDiag.setMinimumDuration(1000)
+        loadingBarDiag.setWindowTitle('Loading session...')
+        loadingBarDiag.setWindowModality(Qt.WindowModal)
+        loadingBarDiag.setValue(0)
+        
+        failedFiles = []
+        failedDrvedParams = []
+        failedGroups = []
+        gateLoadFlag = False
+        figSettingFlag = False
+        compFlag = False
+
+        with open(saveFileDir) as f:
+            loadingBarDiag.setLabelText('Initializing: Trying loading as JSON...')
+            try:
+                jDict = json.load(f)    
+                loadingBarDiag.setLabelText('Initializing: Checking if this is a eflq JSON...')
+                # check if basic keys exist
+                # these keys exist in all EasyFlowQ save files from very eraly versions
+                if any([key not in jDict for key in ['fileDir', 'smplSaveList', 'gateSaveList', 'figOptions']]):
+                    raise Exception('Not a EasyFlowQ save file.')
+
+            except Exception as e:
+                loadingBarDiag.setValue(7)
+                return False
+            
+        
+        # for really early version, that don't have a save_ver
+        if not 'save_ver' in jDict:
+            save_ver = 0.1
+        else:
+            save_ver = jDict['save_ver']
+
+        # load the FCS files
+        loadingBarDiag.setValue(1)
+        loadingBarDiag.setLabelText('Loading fcs files...')
+
+        # new feature in v1.7
+        jDrvedParams = jDict.get('derivedParams', [])
+        if len(jDrvedParams) > 0:
+            qBoxMessage = 'The formula (function) for the derived parameters will be executed as code directly without extra scrutiny. ' + \
+                            'We do not recommend loading them unless you trust the source of this save file. \n' + \
+                            'Do you want to load them?'
+            loadParamResponse = QMessageBox.question(loadingBarDiag, 'Derived parameters in save file', 
+                                                        qBoxMessage, QMessageBox.Yes | QMessageBox.No)
+                
+            if loadParamResponse == QMessageBox.Yes:
+                for jDrvedParam in jDrvedParams:
+                    try:
+                        newDrvedParam = drvedParam(jDrvedParam['name'], parse_expr(jDrvedParam['formula']))
+                        mainUiWindow.drvedParamModel.appendRow(newDrvedParam)
+                    except Exception as e:
+                        failedDrvedParams.append(jDrvedParam.get('name', 'Unknown derived parameter'))
+                        traceback.print_tb(e.__traceback__)
+
+        smpl_subpops = [] # Save list of subpops to be loaded after gates are loaded
+        for jSmpl in jDict.get('smplSaveList', []):
+
+            try:
+                fileDirRel = jSmpl.get('fileDir_rel')
+                fileDirAbs = jSmpl.get('fileDir_abs')
+                legacyFileDir = jSmpl.get('fileDir')
+                confirmedDir = None
+
+                if fileDirRel:
+                    _fileDir_rel = path.join(path.dirname(saveFileDir), fileDirRel)
+                    if path.exists(_fileDir_rel):
+                        confirmedDir = _fileDir_rel
+
+                if confirmedDir is None and fileDirAbs and path.exists(fileDirAbs):
+                    confirmedDir = fileDirAbs
+                elif confirmedDir is None and legacyFileDir and path.exists(legacyFileDir):
+                    confirmedDir = legacyFileDir
+                
+                if confirmedDir:
+                    try:
+                        newSmplItem = mainUiWindow.loadFcsFile(confirmedDir, jSmpl['plotColor'], infileIdx=jSmpl.get('infileIdx', 0),
+                                                                displayName = jSmpl['displayName'], selected=jSmpl['selected'])
+                        smpl_subpops.append((newSmplItem, jSmpl.get('Subpops', [])))
+
+                    except Exception as e:
+                        failedFiles.append(path.basename(fileDirRel or fileDirAbs or legacyFileDir or 'Unknown FCS'))
+                        traceback.print_tb(e.__traceback__)
+                else:
+                    failedFiles.append(path.basename(fileDirRel or fileDirAbs or legacyFileDir or 'Unknown FCS'))
+
+            except KeyError as e:
+                failedFiles.append('Unknown FCS')
+                traceback.print_tb(e.__traceback__)
+
+
+        loadingBarDiag.setValue(2)
+        loadingBarDiag.setLabelText('Loading gates...')
+        gateDict = dict()
+        for jGate in jDict.get('gateSaveList', []):
+            try:
+                if type(jGate['checkState']) is int:
+                    checkState = Qt.CheckState(jGate['checkState'])
+                else:
+                    checkState = Qt.Unchecked
+
+                if jGate['type'] == 'polygonGate':
+                    # Added in 1.6.5. If logicleParams is not in the save file, it's likely a previous save without full implementation of logicle gates
+                    # Set it to [None, None] and let polygonGate's __init__ to handle it
+                    logicleParams = jGate.get('logicleParams', [None, None])
+                    newGateItem = mainUiWindow.loadGate(polygonGate(jGate['chnls'], jGate['axScales'], logicleParams=logicleParams, verts=jGate['verts']),
+                                                        gateName=jGate['displayName'], checkState=checkState)
+                elif jGate['type'] == 'lineGate':
+                    newGateItem = mainUiWindow.loadGate(lineGate(jGate['chnl'], jGate['ends']), 
+                                                        gateName=jGate['displayName'], checkState=checkState)
+                elif jGate['type'] == 'quadrantGate':
+                    newGateItem = mainUiWindow.loadGate(quadrantGate(jGate['chnls'], jGate['center'], jGate['corner']), 
+                                                        gateName=jGate['displayName'], checkState=checkState)
+
+                # Should only get uuid for 1.4 and above
+                gateUuid = jGate.get('uuid')
+                if gateUuid:
+                    newGateItem.uuid = gateUuid
+                    gateDict[gateUuid] = newGateItem
+
+            except Exception as e:
+                gateLoadFlag = True
+                traceback.print_tb(e.__traceback__)
+
+
+        loadingBarDiag.setValue(3)
+        loadingBarDiag.setLabelText('Loading ploting settings...')
+        try: 
+            mainUiWindow.figOpsPanel.set_curAxScales(jDict['figOptions']['curAxScales'])
+            mainUiWindow.figOpsPanel.set_curNormOption(jDict['figOptions']['curNormOption'])
+            mainUiWindow.figOpsPanel.set_curPlotType(jDict['figOptions']['curPlotType'])
+
+            mainUiWindow.set_curChnls(jDict['figOptions']['curChnls'])
+        except Exception as e:
+            figSettingFlag = True
+            traceback.print_tb(e.__traceback__)
+
+        if save_ver >= 1.0:
+            try:
+                mainUiWindow.figOpsPanel.set_axAuto(xAxis=True, yAxis=True)
+                # Change after v1.6
+                # Load the axis limits, if it is a group of two, then it is the x and y axis limits (new format)
+                # If it is a group of four, then it is the xmin, xmax, ymin, ymax (old format)
+                xylims = jDict['figOptions']['curAxLims']
+                if len(xylims) == 2:
+                    xlim, ylim = xylims
+                elif len(xylims) == 4:
+                    xlim = 'auto' if xylims[0] == 'auto' else xylims[0:2]
+                    ylim = 'auto' if xylims[2] == 'auto' else xylims[2:4]
+
+                if not (xlim == 'auto'):
+                    mainUiWindow.figOpsPanel.set_axAuto(xAxis=False)
+                    mainUiWindow.figOpsPanel.set_curAxLims(xlim, None)
+                
+                if not (ylim == 'auto'):
+                    mainUiWindow.figOpsPanel.set_axAuto(yAxis=False)
+                    mainUiWindow.figOpsPanel.set_curAxLims(None, ylim)
+                
+            except Exception as e:
+                figSettingFlag = True
+                traceback.print_tb(e.__traceback__)
+
+
+        if save_ver >= 1.2:
+            try: 
+                mainUiWindow.figOpsPanel.set_curAxScales(jDict['figOptions']['curAxScales'])
+                mainUiWindow.figOpsPanel.set_curNormOption(jDict['figOptions']['curNormOption'])
+                mainUiWindow.figOpsPanel.set_curPlotType(jDict['figOptions']['curPlotType'])
+
+                mainUiWindow.set_curChnls(jDict['figOptions']['curChnls'])
+
+                # Load the stain dictionary
+                if save_ver >= 1.5:
+                    mainUiWindow.chnlListModel.loadStainDict(jDict.get('stainDict', {}))
+            except Exception as e:
+                figSettingFlag = True
+                traceback.print_tb(e.__traceback__)
+
+
+        loadingBarDiag.setValue(4)
+        loadingBarDiag.setLabelText('Loading quadrants and splits...')
+        if save_ver >= 1.0:
+            try:
+                mainUiWindow.figOpsPanel.set_curSmooth(jDict['figOptions']['curSmooth'])
+            except Exception as e:
+                figSettingFlag = True
+                traceback.print_tb(e.__traceback__)
+
+            for jQS in jDict.get('qsSaveList', []):
+                try: 
+                    if jQS['type'] == 'quadrant':
+                        mainUiWindow.loadQuadrant(quadrant(jQS['chnls'], jQS['center']), quadName=jQS['displayName'])
+                    elif jQS['type'] == 'split':
+                        mainUiWindow.loadSplit(split(jQS['chnl'], jQS['splitValue']), splitName=jQS['displayName'])
+                except Exception as e:
+                    gateLoadFlag = True
+                    traceback.print_tb(e.__traceback__)
+
+
+        loadingBarDiag.setValue(5)
+        loadingBarDiag.setLabelText('Loading compensations and settings...')
+        if save_ver >= 1.2:
+            jString = jDict.get('curComp', None)
+
+            try:
+                if not (jString is None):
+                    mainUiWindow.compWindow.load_json(jString)
+                mainUiWindow.compApplyCheck.setChecked(jDict.get('applyComp', False))
+            except Exception as e:
+                compFlag = True
+                traceback.print_tb(e.__traceback__)
+
+
+        loadingBarDiag.setValue(6)
+        loadingBarDiag.setLabelText('Loading and reconstructing subpops and groups...')
+        if save_ver >= 1.4:
+            for rootSmpl, subpops in smpl_subpops:
+                for subpop in subpops:
+                    try:
+                        loadSubpop_recursive(subpop, rootSmpl, gateDict)
+                    except Exception as e:
+                        gateLoadFlag = True
+                        traceback.print_tb(e.__traceback__)
+
+        if 'groupSmplList' in jDict:
+            loadedSmplItems = []
+            treeIterator = QTreeWidgetItemIterator(mainUiWindow.smplTreeWidget)
+            while treeIterator.value():
+                loadedSmplItems.append(treeIterator.value())
+                treeIterator += 1
+
+            for jGroup in jDict['groupSmplList']:
+                groupName = jGroup.get('displayName', '(no name)')
+                memberMetadata = jGroup.get('memberMetadata', [])
+
+                groupMemberItems = []
+                availableItems = loadedSmplItems.copy()
+                for memberName, memberGateIDs in memberMetadata:
+                    for itemIdx, smplItem in enumerate(availableItems):
+                        itemGateIDs = smplItem.gateIDs if isinstance(smplItem, subpopItem) else []
+                        if smplItem.displayName == memberName and itemGateIDs == memberGateIDs:
+                            groupMemberItems.append(availableItems.pop(itemIdx))
+                            break
+
+                if len(groupMemberItems) != len(memberMetadata):
+                    failedGroups.append(groupName)
+
+                if len(groupMemberItems) == 0:
+                    continue
+
+                try:
+                    plotColor = QColor.fromRgbF(*jGroup.get('plotColor', [0.1, 0.1, 0.1, 1.0]))
+                    newGroupItem = smplGroupItem(groupMemberItems, displayName=groupName, plotColor=plotColor)
+                    mainUiWindow.smplSect.groupListWidget.addItem(newGroupItem)
+                    newGroupItem.setSelected(jGroup.get('selected', False))
+                except Exception as e:
+                    if groupName not in failedGroups:
+                        failedGroups.append(groupName)
+                    traceback.print_tb(e.__traceback__)
+
+        loadingBarDiag.setValue(7)
+        loadingBarDiag.setLabelText('Finished')
+            
+        # report the potential errors:
+        if any([len(failedFiles), len(failedDrvedParams), len(failedGroups), gateLoadFlag, figSettingFlag, compFlag]):
+            errorMsg = 'The following things are not loaded succesfully:\n'
+            if len(failedFiles) > 0:
+                errorMsg += 'FCS file: ' + ' ;'.join(failedFiles) + '\n'
+            if len(failedDrvedParams) > 0:
+                errorMsg += 'Derived parameter: ' + ' ;'.join(failedDrvedParams) + '\n'
+            if len(failedGroups) > 0:
+                errorMsg += 'Sample group (partially loaded or skipped): ' + ' ;'.join(failedGroups) + '\n'
+            if gateLoadFlag:
+                errorMsg += 'We may failed to load some gates.\n'
+            if figSettingFlag:
+                errorMsg += 'We may failed to load some figure settings.\n'
+            if compFlag:
+                errorMsg += 'We may failed to load compensation settings or data.\n'
+            errorMsg += 'We have loaded everything else, but please double check the data and settings.'
+
+            return errorMsg
+        else:
+            return True
+        
 
 def _convert_smplItem(item, saveDir, selectedSmplItems=[]):
     smplSave = deepcopy(item.__dict__)
