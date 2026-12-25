@@ -144,7 +144,7 @@ class statWindow(QtWidgets.QWidget):
         # this parts enables copy entire table.
         stream = io.StringIO()
         self.displayDF.to_csv(stream, sep='\t', index=True, header=True)
-        QtGui.QClipboard().setText(stream.getvalue())
+        QtWidgets.QApplication.clipboard().setText(stream.getvalue())
 
         self.statusBar.showMessage('Table copied to clipboard', 3000)
         return
@@ -173,7 +173,7 @@ class statWindow(QtWidgets.QWidget):
                 table[row][column] = index.data()
             stream = io.StringIO()
             csv.writer(stream, delimiter='\t').writerows(table)
-            QtGui.QClipboard().setText(stream.getvalue())
+            QtWidgets.QApplication.clipboard().setText(stream.getvalue())
         return
 
 if __name__ == '__main__':
