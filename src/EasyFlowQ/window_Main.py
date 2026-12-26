@@ -465,8 +465,10 @@ class mainUi(QtWidgets.QMainWindow):
         if self.importAnaDialog.exec() != QtWidgets.QDialog.Accepted:
             return
 
+        self.holdFigureUpdate = True
         errorMsg = sessionSave.loadAnaFromSession(self, openFileDir, self.importAnaDialog.optionDict)
-
+        self.holdFigureUpdate = False
+        self.handle_One()
 
     def handle_ShowInFolder(self):
         if not (self.sessionSavePath is None):
@@ -1191,7 +1193,8 @@ class importAnaDialog(QtWidgets.QDialog):
             'subpop': self.subpopCheckBox.isChecked(),
             'gate': self.gateCheckBox.isChecked(),
             'quad': self.quadCheckBox.isChecked(),
-            'comp': self.compCheckbox.isChecked(),
+            'comp': self.compCheckBox.isChecked(),
+            'plot': self.plotCheckBox.isChecked(),
         }
         super().accept()
 
