@@ -511,7 +511,7 @@
      <x>0</x>
      <y>0</y>
      <width>1350</width>
-     <height>21</height>
+     <height>18</height>
     </rect>
    </property>
    <widget class="QMenu" name="menuSession">
@@ -528,6 +528,8 @@
     <addaction name="menuOpen_Recent"/>
     <addaction name="actionSave"/>
     <addaction name="actionSave_as"/>
+    <addaction name="separator"/>
+    <addaction name="actionImport_Analysis_from_Session_File"/>
     <addaction name="separator"/>
     <addaction name="actionShow_in_folder"/>
    </widget>
@@ -756,6 +758,11 @@
   <action name="action_mat">
    <property name="text">
     <string>as .mat</string>
+   </property>
+  </action>
+  <action name="actionImport_Analysis_from_Session_File">
+   <property name="text">
+    <string>Import Analysis from Session File...</string>
    </property>
   </action>
  </widget>

@@ -114,6 +114,7 @@ class subpopItem(smplItem):
         parent.addChild(self)
 
     def gateUpdated(self, updatedGateItem, allGateItems):
+        # method to use, primarily when gates are edited. 
         if not (updatedGateItem.uuid in self.gateIDs):
             return
         
@@ -123,20 +124,27 @@ class subpopItem(smplItem):
         self.setData(0, 0x100, newFcss[0])
 
 class smplGroupItem(QListWidgetItem):
-    def __init__(self, fcsDataArrays=[], displayName=None, plotColor=QColor.fromRgbF(0.1, 0.1, 0.1)):
-        if not fcsDataArrays or len(fcsDataArrays) == 0:
+    def __init__(self, smplItems=[], displayName=None, plotColor=QColor.fromRgbF(0.1, 0.1, 0.1)):
+        if not smplItems or len(smplItems) == 0:
             raise ValueError('At least one FCS data array is required for smplGroupItem.')
 
         super().__init__()
+        
+        combinedFcsData = np.vstack([item.fcsSmpl for item in smplItems])
+        combinedFcsData = FCSData.fromArray(smplItems[0].fcsSmpl, combinedFcsData)
 
-        combinedData = np.vstack(fcsDataArrays)
-        fcsData = FCSData.fromArray(fcsDataArrays[0], combinedData)
+        self.groupSmplHash = hash((combinedFcsData.tobytes(), combinedFcsData.shape))
+        self.memberMetadata = [] # member's metadata is saved for reconstructing when a session is loaded.
+        for smplItem in smplItems:
+            self.memberMetadata.append(
+                (smplItem.displayName, smplItem.gateIDs if isinstance(smplItem, subpopItem) else [])
+            )
 
         if displayName is None:
             displayName = '(no name)'
 
         self.setText(displayName)
-        self.setData(0x100, fcsData)
+        self.setData(0x100, combinedFcsData)
         self.setFlags(self.flags() | Qt.ItemIsEditable)
         self.chnlNameDict = dict(zip(self.fcsSmpl.channels, self.fcsSmpl.channel_labels()))
         self.setData(1, plotColor)

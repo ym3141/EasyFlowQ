@@ -4,13 +4,13 @@ from os import path, sep
 from copy import deepcopy
 
 from .gates import polygonGate, lineGate, quadrantGate, quadrant, split
-from .qtModels import quadWidgetItem, splitWidgetItem, subpopItem
+from .qtModels import quadWidgetItem, splitWidgetItem, subpopItem, smplGroupItem, getFileStem
 from .ioData import drvedParam
 from .fcsWriter import writeFCS
 from .. import __version__
 
 from PySide6.QtCore import QThread, Signal, Qt
-from PySide6.QtWidgets import QMessageBox, QProgressDialog
+from PySide6.QtWidgets import QMessageBox, QProgressDialog, QTreeWidgetItemIterator
 from PySide6.QtGui import QColor
 
 from ..FlowCal.io import FCSData
@@ -95,6 +95,11 @@ class sessionSave():
             smplItem = mainUiWindow.smplTreeWidget.topLevelItem(idx)
             self.smplSaveList.append(_convert_smplItem(smplItem, baseDir, selectedSmplItems))
 
+        self.groupSmplList = []
+        for idx in range(mainUiWindow.smplSect.groupListWidget.count()):
+            groupItem = mainUiWindow.smplSect.groupListWidget.item(idx)
+            self.groupSmplList.append(_convert_smplGroupItem(groupItem))
+
         self.gateSaveList = []
         for idx in range(mainUiWindow.gateListWidget.count()):
             gateItem = mainUiWindow.gateListWidget.item(idx)
@@ -137,6 +142,7 @@ class sessionSave():
         
         failedFiles = []
         failedDrvedParams = []
+        failedGroups = []
         gateLoadFlag = False
         figSettingFlag = False
         compFlag = False
@@ -184,7 +190,7 @@ class sessionSave():
                         failedDrvedParams.append(jDrvedParam.get('name', 'Unknown derived parameter'))
                         traceback.print_tb(e.__traceback__)
 
-        smpl_subpops = []
+        smpl_subpops = [] # Save list of subpops to be loaded after gates are loaded
         for jSmpl in jDict.get('smplSaveList', []):
 
             try:
@@ -343,7 +349,7 @@ class sessionSave():
 
 
         loadingBarDiag.setValue(6)
-        loadingBarDiag.setLabelText('Loading and reconstructing subpops...')
+        loadingBarDiag.setLabelText('Loading and reconstructing subpops and groups...')
         if save_ver >= 1.4:
             for rootSmpl, subpops in smpl_subpops:
                 for subpop in subpops:
@@ -353,16 +359,55 @@ class sessionSave():
                         gateLoadFlag = True
                         traceback.print_tb(e.__traceback__)
 
+        if 'groupSmplList' in jDict:
+            loadedSmplItems = []
+            treeIterator = QTreeWidgetItemIterator(mainUiWindow.smplTreeWidget)
+            while treeIterator.value():
+                loadedSmplItems.append(treeIterator.value())
+                treeIterator += 1
+
+            for jGroup in jDict['groupSmplList']:
+                groupName = jGroup.get('displayName', '(no name)')
+                memberMetadata = jGroup.get('memberMetadata', [])
+
+                groupMemberItems = []
+                availableItems = loadedSmplItems.copy()
+                for memberName, memberGateIDs in memberMetadata:
+                    for itemIdx, smplItem in enumerate(availableItems):
+                        itemGateIDs = smplItem.gateIDs if isinstance(smplItem, subpopItem) else []
+                        if smplItem.displayName == memberName and itemGateIDs == memberGateIDs:
+                            groupMemberItems.append(availableItems.pop(itemIdx))
+                            break
+
+                if len(groupMemberItems) != len(memberMetadata):
+                    failedGroups.append(groupName)
+                    continue
+
+                if len(groupMemberItems) == 0:
+                    continue
+
+                try:
+                    plotColor = QColor.fromRgbF(*jGroup.get('plotColor', [0.1, 0.1, 0.1, 1.0]))
+                    newGroupItem = smplGroupItem(groupMemberItems, displayName=groupName, plotColor=plotColor)
+                    mainUiWindow.smplSect.groupListWidget.addItem(newGroupItem)
+                    newGroupItem.setSelected(jGroup.get('selected', False))
+                except Exception as e:
+                    if groupName not in failedGroups:
+                        failedGroups.append(groupName)
+                    traceback.print_tb(e.__traceback__)
+
         loadingBarDiag.setValue(7)
         loadingBarDiag.setLabelText('Finished')
             
         # report the potential errors:
-        if any([len(failedFiles), len(failedDrvedParams), gateLoadFlag, figSettingFlag, compFlag]):
+        if any([len(failedFiles), len(failedDrvedParams), len(failedGroups), gateLoadFlag, figSettingFlag, compFlag]):
             errorMsg = 'The following things are not loaded succesfully:\n'
             if len(failedFiles) > 0:
                 errorMsg += 'FCS file: ' + ' ;'.join(failedFiles) + '\n'
             if len(failedDrvedParams) > 0:
                 errorMsg += 'Derived parameter: ' + ' ;'.join(failedDrvedParams) + '\n'
+            if len(failedGroups) > 0:
+                errorMsg += 'Sample group (partially loaded or skipped): ' + ' ;'.join(failedGroups) + '\n'
             if gateLoadFlag:
                 errorMsg += 'We may failed to load some gates.\n'
             if figSettingFlag:
@@ -374,6 +419,204 @@ class sessionSave():
             return errorMsg
         else:
             return True
+
+    @classmethod
+    def loadAnaFromSession(cls, mainUiWindow, saveFileDir, importOptions={}):
+        # return # The rest is just a place holder.
+        loadingBarDiag = QProgressDialog('Initializing...', None, 0, 7, mainUiWindow)
+        loadingBarDiag.setMinimumDuration(500)
+        loadingBarDiag.setWindowTitle('Appling analysis from session...')
+        loadingBarDiag.setWindowModality(Qt.WindowModal)
+
+        loadingBarDiag.setValue(0)
+        loadingBarDiag.setLabelText('Initializing: Loading session as JSON...')
+
+        with open(saveFileDir) as f:
+            try:
+                jDict = json.load(f)    
+                loadingBarDiag.setLabelText('Initializing: Checking if this is a eflq JSON...')
+                # check if basic keys exist
+                # these keys exist in all EasyFlowQ save files from very eraly versions
+                if any([key not in jDict for key in ['fileDir', 'smplSaveList', 'gateSaveList', 'figOptions']]):
+                    raise Exception('Not a EasyFlowQ save file.')
+
+            except Exception as e:
+                loadingBarDiag.setValue(7)
+                return False
+
+        # for really early version, that don't have a save_ver
+        if (not 'save_ver' in jDict) or (jDict['save_ver'] < 1.2):
+            QMessageBox.critical(mainUiWindow, 'Session save version too low', 
+                                 'The session file need to be at least over version 1.2 to be imported for analysis!')
+            return False
+        
+        loadingBarDiag.setValue(1)
+        loadingBarDiag.setLabelText('Looking up samples for renaming and recoloring...')
+
+        filenameRenameDict = dict()
+        smplName_subpops = []
+        for jSmpl in jDict.get('smplSaveList', []):
+            fileDir = jSmpl.get('fileDir_rel') or jSmpl.get('fileDir_abs') or jSmpl.get('fileDir')
+            if fileDir and jSmpl.get('displayName'):
+                fileStem = getFileStem(fileDir)
+                filenameRenameDict[fileStem] = (jSmpl['displayName'], jSmpl['plotColor'])
+            if fileDir: 
+                smplName_subpops.append((getFileStem(fileDir), jSmpl.get('Subpops', [])))
+
+        if importOptions['rename'] or importOptions['color']:
+            smplTreeWidget = mainUiWindow.smplSect.smplTreeWidget
+            for idx in range(smplTreeWidget.topLevelItemCount()):
+                smplItem = smplTreeWidget.topLevelItem(idx)
+                if smplItem.fcsFileName not in filenameRenameDict:
+                    continue
+
+                displayName, plotColor = filenameRenameDict[smplItem.fcsFileName]
+                if importOptions['rename']:
+                    smplItem.displayName = displayName
+                if importOptions['color']:
+                    smplItem.plotColor = QColor.fromRgbF(*plotColor)
+
+        curChnlList = mainUiWindow.chnlListModel.keyList
+        curGateNameList = []
+        for idx in range(mainUiWindow.gateListWidget.count()):
+            curGateNameList.append(mainUiWindow.gateListWidget.item(idx).text())
+        curQSNameList = []
+        for idx in range(mainUiWindow.qsListWidget.count()):
+            curQSNameList.append(mainUiWindow.qsListWidget.item(idx).text())
+        gateDict = dict()
+        if importOptions['gate']:
+            loadingBarDiag.setValue(2)
+            loadingBarDiag.setLabelText('Importing gates...')
+
+            for jGate in jDict.get('gateSaveList', []):
+                if type(jGate['checkState']) is int:
+                    checkState = Qt.CheckState(jGate['checkState'])
+                else:
+                    checkState = Qt.Unchecked
+
+                if jGate['displayName'] in curGateNameList:
+                    newGateName = jGate['displayName'] + '_imported'
+                else:
+                    newGateName = jGate['displayName']
+
+                newGateItem = None
+                if jGate['type'] == 'polygonGate' and jGate['chnls'][0] in curChnlList and jGate['chnls'][1] in curChnlList:
+                    # Added in 1.6.5. If logicleParams is not in the save file, it's likely a previous save without full implementation of logicle gates
+                    # Set it to [None, None] and let polygonGate's __init__ to handle it
+                    logicleParams = jGate.get('logicleParams', [None, None])
+                    newGateItem = mainUiWindow.loadGate(polygonGate(jGate['chnls'], 
+                                                                    jGate['axScales'], 
+                                                                    logicleParams=logicleParams, 
+                                                                    verts=jGate['verts']),
+                                                        gateName=newGateName, checkState=checkState)
+                    
+                elif jGate['type'] == 'quadrantGate' and jGate['chnls'][0] in curChnlList and jGate['chnls'][1] in curChnlList:
+                    newGateItem = mainUiWindow.loadGate(quadrantGate(jGate['chnls'], 
+                                                                     jGate['center'], 
+                                                                     jGate['corner']), 
+                                                        gateName=newGateName, checkState=checkState)
+                                    
+                elif jGate['type'] == 'lineGate' and jGate['chnl'] in curChnlList:
+                    newGateItem = mainUiWindow.loadGate(lineGate(jGate['chnl'], 
+                                                                 jGate['ends']), 
+                                                        gateName=newGateName, checkState=checkState)
+                
+                # Should only get uuid for 1.4 and above
+                gateUuid = jGate.get('uuid')
+                if gateUuid and newGateItem:
+                    newGateItem.uuid = gateUuid
+                    gateDict[gateUuid] = newGateItem
+
+        if importOptions['quad']:
+            loadingBarDiag.setValue(3)
+            loadingBarDiag.setLabelText('Importing quadrants and splits...')
+
+            for jQS in jDict.get('qsSaveList', []):
+                if jQS['displayName'] in curQSNameList:
+                    newQSName = jQS['displayName'] + '_imported'
+                else:
+                    newQSName = jQS['displayName']
+
+                if jQS['type'] == 'quadrant' and all(chnl in curChnlList for chnl in jQS['chnls']):
+                    mainUiWindow.loadQuadrant(quadrant(jQS['chnls'], jQS['center']), quadName=newQSName)
+                elif jQS['type'] == 'split' and jQS['chnl'] in curChnlList:
+                    mainUiWindow.loadSplit(split(jQS['chnl'], jQS['splitValue']), splitName=newQSName)
+
+        if importOptions['subpop']: 
+            loadingBarDiag.setValue(4)
+            loadingBarDiag.setLabelText('Importing sub-populations...')
+            smplTreeWidget = mainUiWindow.smplSect.smplTreeWidget
+            for idx in range(smplTreeWidget.topLevelItemCount()):
+                smplItem = smplTreeWidget.topLevelItem(idx)
+                for smplName_subpop in smplName_subpops:
+                    if smplItem.fcsFileName == smplName_subpop[0]:
+                        try:
+                            for subpop in smplName_subpop[1]:
+                                loadSubpop_recursive(subpop, smplItem, gateDict)
+                        except Exception as e:
+                            traceback.print_tb(e.__traceback__)
+
+        if importOptions['group'] and 'groupSmplList' in jDict:
+            loadingBarDiag.setValue(5)
+            loadingBarDiag.setLabelText('Importing sample groups...')
+            
+            loadedSmplItems = []
+            treeIterator = QTreeWidgetItemIterator(mainUiWindow.smplTreeWidget)
+            while treeIterator.value():
+                loadedSmplItems.append(treeIterator.value())
+                treeIterator += 1
+
+            for jGroup in jDict['groupSmplList']:
+                groupName = jGroup.get('displayName', '(no name)')
+                memberMetadata = jGroup.get('memberMetadata', [])
+
+                groupMemberItems = []
+                availableItems = loadedSmplItems.copy()
+                for memberName, memberGateIDs in memberMetadata:
+                    for itemIdx, smplItem in enumerate(availableItems):
+                        itemGateIDs = smplItem.gateIDs if isinstance(smplItem, subpopItem) else []
+                        if smplItem.displayName == memberName and itemGateIDs == memberGateIDs:
+                            groupMemberItems.append(availableItems.pop(itemIdx))
+                            break
+
+                if len(groupMemberItems) != len(memberMetadata):
+                    continue
+
+                if len(groupMemberItems) == 0:
+                    continue
+
+                try:
+                    plotColor = QColor.fromRgbF(*jGroup.get('plotColor', [0.1, 0.1, 0.1, 1.0]))
+                    newGroupItem = smplGroupItem(groupMemberItems, displayName=groupName, plotColor=plotColor)
+                    mainUiWindow.smplSect.groupListWidget.addItem(newGroupItem)
+                    newGroupItem.setSelected(jGroup.get('selected', False))
+                except Exception as e:
+                    traceback.print_tb(e.__traceback__)
+
+        if importOptions['comp']:
+            loadingBarDiag.setValue(6)
+            loadingBarDiag.setLabelText('Loading compensations...')
+            jString = jDict.get('curComp', None)
+            
+            try:
+                if not (jString is None):
+                    mainUiWindow.compWindow.load_json(jString)
+            except Exception as e:
+                traceback.print_tb(e.__traceback__)
+
+        if importOptions['plot']:
+            loadingBarDiag.setValue(7)
+            loadingBarDiag.setLabelText('Loading ploting settings...')
+            try: 
+                mainUiWindow.figOpsPanel.set_curAxScales(jDict['figOptions']['curAxScales'])
+                mainUiWindow.figOpsPanel.set_curNormOption(jDict['figOptions']['curNormOption'])
+                mainUiWindow.figOpsPanel.set_curPlotType(jDict['figOptions']['curPlotType'])
+
+                mainUiWindow.set_curChnls(jDict['figOptions']['curChnls'])
+            except Exception as e:
+                traceback.print_tb(e.__traceback__)
+
+        return True
 
 
 def _convert_smplItem(item, saveDir, selectedSmplItems=[]):
@@ -401,6 +644,15 @@ def _convert_smplItem(item, saveDir, selectedSmplItems=[]):
            pass       
 
     return smplSave
+
+def _convert_smplGroupItem(groupItem:smplGroupItem) -> dict:
+    return {
+        'groupSmplHash': groupItem.groupSmplHash,
+        'memberMetadata': deepcopy(groupItem.memberMetadata),
+        'displayName': groupItem.displayName,
+        'plotColor': groupItem.plotColor.getRgbF(),
+        'selected': groupItem.isSelected(),
+    }
 
 def iterSubpop_recursive(subpop:subpopItem, parentSmplSave:dict, selectedSmplItems:list=[]):
     subpopSave = dict()
