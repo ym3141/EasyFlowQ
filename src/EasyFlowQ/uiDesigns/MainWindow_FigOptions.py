@@ -1,7 +1,7 @@
 import sys
 import math
 from PySide6 import QtWidgets, QtCore, QtUiTools
-from PySide6.QtGui import QDoubleValidator
+from PySide6.QtGui import QDoubleValidator, QPalette, QColor
 
 from os import path, getcwd
 from . import UiLoader
@@ -34,6 +34,18 @@ class mainUI_figOps(QtWidgets.QWidget):
         self.aggrehistRadio.toggled.connect(self.handle_histRadioToggled)
 
         self.dotSizeComboBox.setCurrentIndex(2)
+
+        try: 
+            accentColor = self.palette().color(QPalette.ColorRole.Accent)
+            color_h = accentColor.hsvHueF()
+            backgroundColor = QColor.fromHsvF((color_h + 0.5) % 1, 0.1, 1)
+        except:
+            backgroundColor = QColor.fromHsvF(0.5, 0.15,  0.95)
+
+        pal = self.palette()
+        pal.setColor(QPalette.ColorRole.Window, backgroundColor)
+        self.setPalette(pal)
+        self.setAutoFillBackground(True)
 
         for bg in buttonGroups:
             for radio in bg.buttons():
